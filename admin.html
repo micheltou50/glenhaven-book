@@ -64,8 +64,8 @@
     .field-row.single { grid-template-columns: 1fr; }
     .field-group { display: flex; flex-direction: column; gap: .35rem; }
     .field-group label { font-size: .75rem; font-weight: 700; color: var(--g600); text-transform: uppercase; letter-spacing: .05em; }
-    .field-group input, .field-group textarea { padding: .6rem .9rem; border: 1.5px solid var(--g200); border-radius: var(--r); font-size: .88rem; color: var(--black); outline: none; font-family: inherit; transition: border-color .15s; }
-    .field-group input:focus, .field-group textarea:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(26,102,64,.08); }
+    .field-group input, .field-group textarea, .field-group select { padding: .6rem .9rem; border: 1.5px solid var(--g200); border-radius: var(--r); font-size: .88rem; color: var(--black); outline: none; font-family: inherit; transition: border-color .15s; }
+    .field-group input:focus, .field-group textarea:focus, .field-group select:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(26,102,64,.08); }
     .field-group textarea { resize: vertical; min-height: 80px; }
     .field-hint { font-size: .72rem; color: var(--g400); margin-top: .2rem; }
     .color-row { display: flex; align-items: center; gap: .75rem; }
@@ -362,10 +362,37 @@
 
     <!-- PRICING -->
     <div class="tab-pane" id="tab-edit-pricing">
+      <div class="edit-card">
+        <h3>Nightly pricing</h3>
+        <div class="field-group" style="margin-bottom:1rem;">
+          <label for="pPricingMode">Pricing setup</label>
+          <select id="pPricingMode" onchange="changePricingMode()">
+            <option value="legacy">Keep existing pricing rules</option>
+            <option value="simple">Simple weekday and weekend rates</option>
+          </select>
+        </div>
+        <p id="pPricingStatus" style="font-size:.83rem;color:var(--g500);margin-bottom:1rem;"></p>
+        <div id="pSimpleWarning" role="status" style="display:none;background:#fefce8;border:1px solid #fde68a;border-radius:var(--r);padding:1rem;margin-bottom:1rem;font-size:.83rem;line-height:1.6;color:#854d0e;"></div>
+        <fieldset id="pSimplePricing" disabled style="border:0;padding:0;margin:0;">
+          <div class="field-row">
+            <div class="field-group"><label for="pWeekdayRate">Sun–Thu nightly rate (AUD)</label><input type="number" id="pWeekdayRate" min="0.01" step="0.01"/></div>
+            <div class="field-group"><label for="pWeekendRate">Fri–Sat nightly rate (AUD)</label><input type="number" id="pWeekendRate" min="0.01" step="0.01"/><div id="pWeekendConflict" class="field-hint" style="color:#b91c1c;"></div></div>
+          </div>
+          <div class="field-row">
+            <div class="field-group"><label for="pSimpleCleaningFee">Cleaning fee per stay (AUD)</label><input type="number" id="pSimpleCleaningFee" min="0" step="0.01"/></div>
+            <div class="field-group"><label for="pSimpleMaxGuests">Maximum guests — all included</label><input type="number" id="pSimpleMaxGuests" min="1" step="1"/><div class="field-hint">One price for the whole property, up to this guest limit.</div></div>
+          </div>
+          <div class="field-row">
+            <div class="field-group"><label for="pSimpleMinWeekday">Minimum nights — Sun–Thu arrival</label><input type="number" id="pSimpleMinWeekday" min="1" max="365" step="1"/></div>
+            <div class="field-group"><label for="pSimpleMinWeekend">Minimum nights — Fri–Sat arrival</label><input type="number" id="pSimpleMinWeekend" min="1" max="365" step="1"/></div>
+          </div>
+          <p id="pSimpleExamples" style="background:var(--g50);padding:1rem;border-radius:var(--r);font-size:.84rem;line-height:1.7;margin-top:.5rem;"></p>
+        </fieldset>
+      </div>
       <!-- PRICING CALENDAR -->
       <div class="edit-card">
         <h3>💰 Pricing Calendar</h3>
-        <p style="font-size:.84rem;color:var(--g500);margin-bottom:1.25rem;">Click any date to override its price. Shift+click to select a range. Prices are calculated from your base rate and rules below.</p>
+        <p style="font-size:.84rem;color:var(--g500);margin-bottom:1.25rem;">Click one date to set a special nightly price. Date overrides save immediately and take priority over your published nightly rates. Changes to the rates above take effect after Publish Changes.</p>
 
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;">
           <button class="btn btn-sm btn-white" onclick="pricingCalPrev()">← Prev</button>
@@ -413,18 +440,14 @@
         </div>
       </div>
 
-      <!-- BASE RATE SETTINGS (collapsible) -->
-      <div class="edit-card">
-        <div style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;" onclick="this.parentElement.querySelector('.pr-body').classList.toggle('pr-open');">
-          <h3 style="margin:0;">⚙️ Base rate settings</h3>
-          <span style="font-size:.82rem;color:var(--green);font-weight:600;">Show / hide</span>
-        </div>
-        <div class="pr-body" style="display:none;margin-top:1.25rem;">
-          <p style="font-size:.83rem;color:var(--g500);margin-bottom:1rem;">These rules calculate the default price for each night. Custom overrides (set from the calendar above) always take priority.</p>
+      <details class="edit-card" id="pLegacySection">
+        <summary style="cursor:pointer;font-weight:700;">Advanced: existing pricing rules</summary>
+        <p id="pLegacyHelp" style="font-size:.83rem;color:var(--g500);margin:1rem 0;">These saved rules apply while existing pricing is selected.</p>
+        <fieldset id="pLegacyControls" style="border:0;padding:0;margin:0;">
           <div class="price-edit-grid">
             <div>
               <p style="font-size:.75rem;font-weight:700;color:var(--g500);text-transform:uppercase;letter-spacing:.07em;margin-bottom:.85rem;">Base Rates (AUD)</p>
-              <div class="field-row single"><div class="field-group"><label>Weekday rate (Mon–Thu)</label><input type="number" id="pBaseRate" min="0" placeholder="320"/></div></div>
+              <div class="field-row single"><div class="field-group"><label>Base nightly rate (Sun–Thu)</label><input type="number" id="pBaseRate" min="0" placeholder="320"/></div></div>
               <div class="field-row single"><div class="field-group"><label>Friday surcharge (+$)</label><input type="number" id="pFriSurcharge" min="0" placeholder="60"/></div></div>
               <div class="field-row single"><div class="field-group"><label>Saturday surcharge (+$)</label><input type="number" id="pSatSurcharge" min="0" placeholder="80"/></div></div>
               <div class="field-row single"><div class="field-group"><label>Cleaning fee (flat $)</label><input type="number" id="pCleaningFee" min="0" placeholder="150"/></div></div>
@@ -438,12 +461,9 @@
               <p style="font-size:.75rem;font-weight:700;color:var(--g500);text-transform:uppercase;letter-spacing:.07em;margin:.85rem 0 .5rem;">Holiday Rates (AUD / night)</p>
               <div class="field-row"><div class="field-group"><label>Christmas Day (25 Dec)</label><input type="number" id="pXmas" placeholder="550"/></div><div class="field-group"><label>Boxing Day (26 Dec)</label><input type="number" id="pBoxing" placeholder="550"/></div></div>
               <div class="field-row"><div class="field-group"><label>New Year's Eve (31 Dec)</label><input type="number" id="pNYE" placeholder="650"/></div><div class="field-group"><label>New Year's Day (1 Jan)</label><input type="number" id="pNYD" placeholder="650"/></div></div>
-              <div class="field-row"><div class="field-group"><label>Good Friday</label><input type="number" id="pGoodFri" placeholder="480"/></div><div class="field-group"><label>Easter Sunday</label><input type="number" id="pEasterSun" placeholder="480"/></div></div>
+              <div class="field-row"><div class="field-group"><label>18 April (annual)</label><input type="number" id="pGoodFri" placeholder="480"/></div><div class="field-group"><label>20 April (annual)</label><input type="number" id="pEasterSun" placeholder="480"/></div></div>
             </div>
           </div>
-        </div>
-      </div>
-      <div class="edit-card">
         <h3>📏 Minimum Stay (nights)</h3>
         <div class="field-row three">
           <div class="field-group"><label>Weekday</label><input type="number" id="pMinWeekday" min="1" placeholder="2"/></div>
@@ -458,7 +478,8 @@
           <div class="field-group"><label>5+ nights (%)</label><input type="number" id="pLos5" min="0" max="50" placeholder="10"/></div>
           <div class="field-group"><label>7+ nights (%)</label><input type="number" id="pLos7" min="0" max="50" placeholder="15"/></div>
         </div>
-      </div>
+        </fieldset>
+      </details>
     </div>
 
     <!-- PHOTOS -->

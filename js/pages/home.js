@@ -243,10 +243,12 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && heroCalI
 
 // Load config then update displays
 loadSiteConfig().then(() => {
+  const fromRate = CONFIG.PRICING_MODE === 'simple'
+    ? Math.min(CONFIG.WEEKDAY_RATE, CONFIG.WEEKEND_RATE) : CONFIG.BASE_RATE;
   const fp = document.getElementById('stickyFromPrice');
-  if (fp) fp.textContent = CONFIG.BASE_RATE;
+  if (fp) fp.textContent = Number.isFinite(fromRate) ? fromRate : '—';
   const mfp = document.getElementById('mobFromPrice');
-  if (mfp) mfp.textContent = CONFIG.BASE_RATE;
+  if (mfp) mfp.textContent = Number.isFinite(fromRate) ? fromRate : '—';
 
   ['hg', 's-g'].forEach(id => {
     const sel = document.getElementById(id);

@@ -75,7 +75,7 @@ export class MiniCal {
       let priceHtml = '';
       if (this.showPrice && !isPast && !isBlocked) {
         const rate = getNightlyRate(dt, 0);
-        priceHtml = `<div class="cal-day-p">$${rate}</div>`;
+        priceHtml = `<div class="cal-day-p">${Number.isFinite(rate) ? '$' + rate : '—'}</div>`;
       }
       html += `<div class="${cls}" data-iso="${iso}">${d}${priceHtml}</div>`;
     }
