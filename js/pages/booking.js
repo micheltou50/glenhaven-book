@@ -219,10 +219,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
 loadSiteConfig().then(() => {
   const note = document.getElementById('guestFeeNote');
-  if (note) note.textContent = 'Maximum ' + CONFIG.MAX_GUESTS + " guests (infants don't count). $" + CONFIG.EXTRA_GUEST + '/night per guest beyond ' + CONFIG.BASE_GUESTS + '.';
+  if (note) note.textContent = CONFIG.PRICING_VALID === false
+    ? 'Pricing is temporarily unavailable. Please contact us for a quote.'
+    : CONFIG.PRICING_MODE === 'simple'
+    ? 'Whole home for up to ' + CONFIG.MAX_GUESTS + ' guests. All guests are included in the nightly rate.'
+    : 'Maximum ' + CONFIG.MAX_GUESTS + " guests (infants don't count). $" + CONFIG.EXTRA_GUEST + '/night per guest beyond ' + CONFIG.BASE_GUESTS + '.';
+  if (Number.isInteger(CONFIG.MAX_GUESTS) && CONFIG.MAX_GUESTS > 0) {
+    adults = Math.min(adults, CONFIG.MAX_GUESTS);
+    children = Math.min(children, CONFIG.MAX_GUESTS - adults);
+  }
+  updateGC();
 });
 
 loadAvailability().then(() => {
   if (bkCI && bkCO) bkCal.setRange(bkCI, bkCO);
   else bkCal.renderDays();
+  updateSidebar();
 });

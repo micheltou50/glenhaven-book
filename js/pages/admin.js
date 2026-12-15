@@ -1,6 +1,6 @@
 /* ── pages/admin.js — admin.html entry module ── */
 
-import { todayISO, fmtDate, fmtAUD, shadeColor, hexToRgba, escapeHtml } from '../utils.js';
+import { todayISO, toISO, fmtDate, fmtAUD, shadeColor, hexToRgba, escapeHtml } from '../utils.js';
 import { loadAvailability, deleteBooking, getBookings, getBlocks, saveBlock, deleteBlock, isDateBlocked } from '../availability.js';
 import { applySiteConfig } from '../site-config.js';
 import { MiniCal } from '../calendar.js';
@@ -14,6 +14,8 @@ let adminPassword   = sessionStorage.getItem(ADMIN_PWD_KEY) || '';
 // ── CONFIG STATE ─────────────────────────────────────────────
 let serverConfig = null;
 let isDirty = false;
+let pricingSourceConfig = null;
+let pricingFormMode = 'legacy';
 
 const DEFAULT_CONFIG = {
   property: { name:'Glenhaven', tagline:'A Quintessential Katoomba Cottage', description:'A peaceful 2-storey timber retreat minutes from the Three Sisters. Fireplace, conservatory, private garden.', bedrooms:4, bathrooms:2.5, guests:8 },
@@ -258,6 +260,7 @@ async function fetchServerConfig() {
   }
 
   populateForm(serverConfig);
+  applySiteConfig(serverConfig);
 }
 
 function showConfigBanner(type, msg) {
@@ -278,13 +281,139 @@ function showConfigBanner(type, msg) {
 }
 
 // ── FORM ─────────────────────────────────────────────────────
-function setVal(id, v) { const el = document.getElementById(id); if (el && v != null) el.value = v; }
+function setVal(id, v) { const el = document.getElementById(id); if (el) el.value = v == null ? '' : v; }
 function gVal(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; }
 function nVal(id) { const v = parseFloat(gVal(id)); return isNaN(v) ? null : v; }
+function pricingMoney(value) { return '$' + Number(value).toLocaleString('en-AU', { maximumFractionDigits: 2 }); }
+
+function mergeConfigChanges(base, updates) {
+  const merged = deepClone(base || {});
+  for (const [key, value] of Object.entries(updates)) {
+    if (value === undefined) continue;
+    merged[key] = value && typeof value === 'object' && !Array.isArray(value)
+      ? mergeConfigChanges(merged[key] && typeof merged[key] === 'object' && !Array.isArray(merged[key]) ? merged[key] : {}, value)
+      : deepClone(value);
+  }
+  return merged;
+}
+
+function legacyPricing(cfg) {
+  const current = cfg?.pricing || {};
+  const pr = current.mode === 'simple' && current.legacySnapshot
+    ? { ...current, ...current.legacySnapshot } : current;
+  return {
+    ...DEFAULT_CONFIG.pricing, ...pr,
+    maxGuests: pr.maxGuests ?? cfg?.property?.guests ?? DEFAULT_CONFIG.pricing.maxGuests,
+    minNights: { ...DEFAULT_CONFIG.pricing.minNights, ...(pr.minNights || {}) },
+    holidayPrices: { ...DEFAULT_CONFIG.pricing.holidayPrices, ...(pr.holidayPrices || {}) },
+    losDiscounts: { ...DEFAULT_CONFIG.pricing.losDiscounts, ...(pr.losDiscounts || {}) },
+  };
+}
+
+function populatePricingForm(cfg) {
+  pricingSourceConfig = deepClone(cfg);
+  const pr = cfg.pricing || {}, legacy = legacyPricing(cfg);
+  setVal('pBaseRate', legacy.baseRate); setVal('pFriSurcharge', legacy.friSurcharge); setVal('pSatSurcharge', legacy.satSurcharge);
+  setVal('pCleaningFee', legacy.cleaningFee); setVal('pExtraGuest', legacy.extraGuest); setVal('pBaseGuests', legacy.baseGuests);
+  setVal('pPeakPct', legacy.peakPct); setVal('pLowPct', legacy.lowPct);
+  const hp = legacy.holidayPrices;
+  setVal('pXmas', hp['12-25']); setVal('pBoxing', hp['12-26']); setVal('pNYE', hp['12-31']); setVal('pNYD', hp['01-01']); setVal('pGoodFri', hp['04-18']); setVal('pEasterSun', hp['04-20']);
+  setVal('pMinWeekday', legacy.minNights.weekday); setVal('pMinWeekend', legacy.minNights.weekend); setVal('pMinPeak', legacy.minNights.peak);
+  setVal('pLos3', legacy.losDiscounts.nights3); setVal('pLos5', legacy.losDiscounts.nights5); setVal('pLos7', legacy.losDiscounts.nights7);
+  const mode = pr.mode === 'simple' ? 'simple' : 'legacy';
+  const friday = Number(legacy.baseRate) + Number(legacy.friSurcharge);
+  const saturday = Number(legacy.baseRate) + Number(legacy.satSurcharge);
+  const finite = value => value != null && value !== '' && Number.isFinite(Number(value));
+  const set = (id, value) => { const el = document.getElementById(id); if (el) el.value = value == null ? '' : value; };
+  set('pPricingMode', mode);
+  pricingFormMode = mode;
+  set('pWeekdayRate', finite(pr.weekdayRate) ? pr.weekdayRate : legacy.baseRate);
+  set('pWeekendRate', finite(pr.weekendRate) ? pr.weekendRate : friday === saturday ? friday : null);
+  set('pSimpleCleaningFee', pr.cleaningFee ?? legacy.cleaningFee);
+  set('pSimpleMaxGuests', pr.maxGuests ?? cfg.property?.guests ?? legacy.maxGuests);
+  if (mode === 'simple') setVal('eMaxGuests', gVal('pSimpleMaxGuests'));
+  set('pSimpleMinWeekday', pr.minNights?.weekday ?? legacy.minNights.weekday);
+  set('pSimpleMinWeekend', pr.minNights?.weekend ?? legacy.minNights.weekend);
+  document.getElementById('pWeekendConflict').textContent = friday === saturday ? ''
+    : `Existing Friday nights are ${pricingMoney(friday)} and Saturdays are ${pricingMoney(saturday)}. Choose one Fri–Sat rate before publishing simple pricing.`;
+  updatePricingControls();
+}
+
+function updatePricingControls() {
+  const simple = gVal('pPricingMode') === 'simple';
+  document.getElementById('pSimplePricing').disabled = !simple;
+  document.getElementById('pLegacyControls').disabled = simple;
+  document.getElementById('pLegacyHelp').textContent = simple
+    ? 'These previous rules are kept for switching back. Simple pricing uses the rates above, without seasonal modifiers, extra guest charges, annual specials or length-of-stay discounts.'
+    : 'These existing rules apply until you choose simple pricing and publish. Date-specific overrides take priority.';
+  const source = serverConfig || pricingSourceConfig || {};
+  const warning = document.getElementById('pSimpleWarning');
+  const switching = simple && source.pricing?.mode !== 'simple';
+  warning.style.display = switching ? 'block' : 'none';
+  if (switching) {
+    const legacy = legacyPricing(source);
+    const specials = Object.entries(legacy.holidayPrices).filter(([, rate]) => rate != null)
+      .map(([date, rate]) => `${date}: ${pricingMoney(rate)}/night`);
+    const changes = ['Publishing simple pricing will replace the existing calculation with the two nightly rates above, for all included guests.'];
+    if (specials.length) changes.push('Existing annual specials (month-day) will stop: ' + specials.join('; ') + '.');
+    changes.push(`The current December–January minimum is ${legacy.minNights.peak} nights. Simple pricing uses the Sun–Thu and Fri–Sat arrival minimums throughout the year.`);
+    if (Number(legacy.peakPct) || Number(legacy.lowPct)) changes.push(`Current seasonal modifiers (Dec–Jan ${legacy.peakPct}%, May–Aug ${legacy.lowPct}%) will stop.`);
+    if (Number(legacy.extraGuest) > 0) changes.push(`The current ${pricingMoney(legacy.extraGuest)} extra guest fee beyond ${legacy.baseGuests} guests will stop.`);
+    if (['nights3', 'nights5', 'nights7'].some(key => Number(legacy.losDiscounts[key]) > 0)) changes.push('Existing automatic length-of-stay discounts will stop.');
+    changes.push('Your date-specific overrides stay in effect. The previous rules remain saved so you can switch back.');
+    warning.textContent = changes.join(' ');
+  }
+  document.getElementById('pPricingStatus').textContent = simple
+    ? (switching ? 'Simple pricing is a draft. Review the changes below, then choose Publish Changes to apply it.' : 'Simple pricing is selected. Rate changes take effect after Publish Changes.')
+    : 'Your existing pricing rules are selected. The simple rates below are a draft until you select simple pricing and publish.';
+  const weekday = nVal('pWeekdayRate'), weekend = nVal('pWeekendRate'), cleaning = nVal('pSimpleCleaningFee');
+  document.getElementById('pSimpleExamples').textContent = weekday > 0 && weekend > 0 && cleaning != null && cleaning >= 0
+    ? `Two Sun–Thu nights + cleaning: ${pricingMoney(2 * weekday + cleaning)} total. Two Fri–Sat nights + cleaning: ${pricingMoney(2 * weekend + cleaning)} total. Date overrides can change these examples.`
+    : 'Enter both nightly rates and the cleaning fee to see two-night price examples.';
+}
+
+window.changePricingMode = function () {
+  const nextMode = gVal('pPricingMode') === 'simple' ? 'simple' : 'legacy';
+  if (nextMode !== pricingFormMode) {
+    const source = serverConfig || pricingSourceConfig || {};
+    setVal('eMaxGuests', nextMode === 'simple' ? nVal('pSimpleMaxGuests') : legacyPricing(source).maxGuests);
+    pricingFormMode = nextMode;
+  }
+  updatePricingControls(); markDirty();
+};
+
+function readPricingForm() {
+  const previous = (serverConfig || pricingSourceConfig || {}).pricing || {};
+  if (gVal('pPricingMode') === 'simple') {
+    const weekdayRate = nVal('pWeekdayRate'), weekendRate = nVal('pWeekendRate');
+    const cleaningFee = nVal('pSimpleCleaningFee'), maxGuests = nVal('pSimpleMaxGuests');
+    const weekday = nVal('pSimpleMinWeekday'), weekend = nVal('pSimpleMinWeekend');
+    if (!Number.isFinite(weekdayRate) || weekdayRate <= 0 || !Number.isFinite(weekendRate) || weekendRate <= 0) throw new Error('Enter a positive nightly rate for both Sun–Thu and Fri–Sat.');
+    if (!Number.isFinite(cleaningFee) || cleaningFee < 0) throw new Error('Enter a cleaning fee of zero or more.');
+    if (!Number.isInteger(maxGuests) || maxGuests < 1) throw new Error('Enter a whole number of included guests, at least one.');
+    if (!Number.isInteger(weekday) || weekday < 1 || weekday > 365 || !Number.isInteger(weekend) || weekend < 1 || weekend > 365) throw new Error('Minimum stays must be whole numbers from 1 to 365 nights.');
+    const legacy = legacyPricing(serverConfig || pricingSourceConfig || {});
+    const legacySnapshot = previous.mode === 'simple' && previous.legacySnapshot ? previous.legacySnapshot : Object.fromEntries([
+      'baseRate', 'friSurcharge', 'satSurcharge', 'cleaningFee', 'baseGuests', 'extraGuest', 'maxGuests',
+      'peakPct', 'lowPct', 'minNights', 'holidayPrices', 'losDiscounts',
+    ].map(key => [key, deepClone(legacy[key])]));
+    return { ...deepClone(previous), legacySnapshot, mode: 'simple', weekdayRate, weekendRate, cleaningFee, maxGuests,
+      minNights: { ...(previous.minNights || {}), weekday, weekend } };
+  }
+  return {
+    ...deepClone(previous), mode: 'legacy',
+    baseRate: nVal('pBaseRate'), friSurcharge: nVal('pFriSurcharge'), satSurcharge: nVal('pSatSurcharge'),
+    cleaningFee: nVal('pCleaningFee'), extraGuest: nVal('pExtraGuest'), baseGuests: nVal('pBaseGuests'),
+    maxGuests: nVal('eMaxGuests'), peakPct: nVal('pPeakPct'), lowPct: nVal('pLowPct'),
+    minNights: { ...(previous.minNights || {}), weekday: nVal('pMinWeekday'), weekend: nVal('pMinWeekend'), peak: nVal('pMinPeak') },
+    losDiscounts: { ...(previous.losDiscounts || {}), nights3: nVal('pLos3'), nights5: nVal('pLos5'), nights7: nVal('pLos7') },
+    holidayPrices: { ...(previous.holidayPrices || {}), '12-25': nVal('pXmas'), '12-26': nVal('pBoxing'), '12-31': nVal('pNYE'), '01-01': nVal('pNYD'), '04-18': nVal('pGoodFri'), '04-20': nVal('pEasterSun') },
+  };
+}
 
 function populateForm(cfg) {
   if (!cfg) return;
-  const p = cfg.property || {}, h = cfg.hero || {}, pr = cfg.pricing || {}, c = cfg.colors || {};
+  const p = cfg.property || {}, h = cfg.hero || {}, c = cfg.colors || {};
   setVal('eName', p.name); setVal('eTagline', p.tagline); setVal('eHeroHeadline', h.headline); setVal('eHeroSub', h.subheadline); setVal('eHeroDesc', h.description);
   setVal('eDescription', p.description); setVal('eBedrooms', p.bedrooms); setVal('eBathrooms', p.bathrooms); setVal('eMaxGuests', p.guests); setVal('eRating', p.rating);
   // Hero photo
@@ -297,15 +426,7 @@ function populateForm(cfg) {
   setVal('eRulesSmoking', (hr.smoking || []).join('\n'));
   setVal('eRulesPets',    (hr.pets    || []).join('\n'));
   setVal('eRulesCheckout', (hr.checkoutRules || []).join('\n'));
-  setVal('pBaseRate', pr.baseRate); setVal('pFriSurcharge', pr.friSurcharge); setVal('pSatSurcharge', pr.satSurcharge);
-  setVal('pCleaningFee', pr.cleaningFee); setVal('pExtraGuest', pr.extraGuest); setVal('pBaseGuests', pr.baseGuests);
-  setVal('pPeakPct', pr.peakPct); setVal('pLowPct', pr.lowPct);
-  const hp = pr.holidayPrices || {};
-  setVal('pXmas', hp['12-25']); setVal('pBoxing', hp['12-26']); setVal('pNYE', hp['12-31']); setVal('pNYD', hp['01-01']); setVal('pGoodFri', hp['04-18']); setVal('pEasterSun', hp['04-20']);
-  const mn = pr.minNights || {};
-  setVal('pMinWeekday', mn.weekday); setVal('pMinWeekend', mn.weekend); setVal('pMinPeak', mn.peak);
-  const ld = pr.losDiscounts || {};
-  setVal('pLos3', ld.nights3); setVal('pLos5', ld.nights5); setVal('pLos7', ld.nights7);
+  populatePricingForm(cfg);
   if (c.primary) { document.getElementById('cPrimary').value = c.primary; document.getElementById('cPrimaryHex').value = c.primary; }
   if (c.accent)  { document.getElementById('cAccent').value = c.accent;   document.getElementById('cAccentHex').value = c.accent; }
   renderPhotos(cfg.photos || []);
@@ -367,11 +488,30 @@ function populateForm(cfg) {
     const el = document.getElementById(id);
     if (el && !el._gl) { el.addEventListener('input', markDirty); el._gl = true; }
   });
+  ['pWeekdayRate','pWeekendRate','pSimpleCleaningFee','pSimpleMaxGuests','pSimpleMinWeekday','pSimpleMinWeekend'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el && !el._pricingListener) {
+      el.addEventListener('input', () => {
+        if (id === 'pSimpleMaxGuests') setVal('eMaxGuests', el.value);
+        updatePricingControls(); markDirty();
+      });
+      el._pricingListener = true;
+    }
+  });
+  const capacity = document.getElementById('eMaxGuests');
+  if (capacity && !capacity._capacitySyncListener) {
+    capacity.addEventListener('input', () => {
+      setVal('pSimpleMaxGuests', capacity.value);
+      updatePricingControls();
+    });
+    capacity._capacitySyncListener = true;
+  }
 }
 
 function readForm() {
-  return {
-    property: { name: gVal('eName') || 'Property', tagline: gVal('eTagline'), description: gVal('eDescription'), bedrooms: nVal('eBedrooms'), bathrooms: nVal('eBathrooms'), guests: nVal('eMaxGuests'), rating: nVal('eRating') },
+  const pricing = readPricingForm();
+  const updates = {
+    property: { name: gVal('eName') || 'Property', tagline: gVal('eTagline'), description: gVal('eDescription'), bedrooms: nVal('eBedrooms'), bathrooms: nVal('eBathrooms'), guests: pricing.mode === 'simple' ? pricing.maxGuests : nVal('eMaxGuests'), rating: nVal('eRating') },
     houseRules: {
       checkin: gVal('eCheckin'), checkout: gVal('eCheckout'),
       checkinMethod: gVal('eCheckinMethod'), checkoutMethod: gVal('eCheckoutMethod'),
@@ -382,14 +522,7 @@ function readForm() {
       checkoutRules: gVal('eRulesCheckout').split('\n').map(s => s.trim()).filter(Boolean),
     },
     hero: { headline: gVal('eHeroHeadline'), subheadline: gVal('eHeroSub'), description: gVal('eHeroDesc'), photoUrl: gVal('eHeroPhoto') || null },
-    pricing: {
-      baseRate: nVal('pBaseRate'), friSurcharge: nVal('pFriSurcharge'), satSurcharge: nVal('pSatSurcharge'),
-      cleaningFee: nVal('pCleaningFee'), extraGuest: nVal('pExtraGuest'), baseGuests: nVal('pBaseGuests'),
-      maxGuests: nVal('eMaxGuests'), peakPct: nVal('pPeakPct'), lowPct: nVal('pLowPct'),
-      minNights: { weekday: nVal('pMinWeekday'), weekend: nVal('pMinWeekend'), peak: nVal('pMinPeak') },
-      losDiscounts: { nights3: nVal('pLos3'), nights5: nVal('pLos5'), nights7: nVal('pLos7') },
-      holidayPrices: { '12-25': nVal('pXmas'), '12-26': nVal('pBoxing'), '12-31': nVal('pNYE'), '01-01': nVal('pNYD'), '04-18': nVal('pGoodFri'), '04-20': nVal('pEasterSun') },
-    },
+    pricing,
     colors: { primary: document.getElementById('cPrimary').value, accent: document.getElementById('cAccent').value },
     photos: currentPhotos(),
     amenities: currentAmenities(),
@@ -425,6 +558,7 @@ function readForm() {
       navStyle: gVal('dNavStyle'),
     },
   };
+  return mergeConfigChanges(serverConfig || pricingSourceConfig || {}, updates);
 }
 
 // ── POLICY ──────────────────────────────────────────────────
@@ -1006,7 +1140,9 @@ window.updateDesignPreview = function () {
 
 // ── PREVIEW / PUBLISH ────────────────────────────────────────
 window.previewChanges = function () {
-  const cfg = readForm();
+  let cfg;
+  try { cfg = readForm(); }
+  catch (err) { alert(err.message); return; }
   if (cfg.colors) {
     const root = document.documentElement;
     if (cfg.colors.primary) {
@@ -1943,7 +2079,7 @@ function buildBookedDatesMap() {
     const start = new Date(ci + 'T00:00:00');
     const end = new Date(co + 'T00:00:00');
     for (let d = new Date(start); d < end; d.setDate(d.getDate() + 1)) {
-      const iso = d.toISOString().split('T')[0];
+      const iso = toISO(d);
       pcBookedDates[iso] = true;
     }
   });
@@ -1971,7 +2107,7 @@ async function renderPricingCal() {
 
   for (let d = 1; d <= daysInMonth; d++) {
     const dt = new Date(y, m, d);
-    const iso = dt.toISOString().split('T')[0];
+    const iso = toISO(dt);
     const isBooked = !!pcBookedDates[iso];
     const hasOverride = pcOverrides[iso] !== undefined;
     const price = hasOverride ? pcOverrides[iso] : getNightlyRate(dt, 0);

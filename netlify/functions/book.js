@@ -3,7 +3,7 @@
 // 2. Creates Stripe Checkout session
 
 const { loadSiteConfig, getPropertyName } = require('./site-config-loader');
-const { calcServerPrice } = require('./pricing');
+const { calcServerPrice, getServerMinNights } = require('./pricing');
 
 const { SUPABASE_URL, SUPABASE_SERVICE_KEY, PROPERTY_ID, STRIPE_SECRET_KEY } = process.env;
 const SITE_URL = process.env.URL || 'https://glenhaven-book.netlify.app';
@@ -20,9 +20,9 @@ exports.handler = async (event) => {
   try { payload = JSON.parse(event.body); }
   catch { return respond(400, { success: false, error: 'Invalid request body.' }); }
 
-  const { checkIn, checkOut, nights, guestName, email, phone, guests, message, total, totalAmount, cleaningFee } = payload;
+  const { checkIn, checkOut, guestName, email, phone, guests, message, total, totalAmount } = payload;
   const clientTotal = totalAmount || total;
-  if (!checkIn || !checkOut || !nights || !guestName || !email || !guests || (!total && !totalAmount)) {
+  if (!checkIn || !checkOut || !guestName || !email || !guests || (!total && !totalAmount)) {
     return respond(200, { success: false, error: 'Missing required booking fields.' });
   }
 
@@ -61,6 +61,15 @@ exports.handler = async (event) => {
   const priced = calcServerPrice({ checkIn, checkOut, guests, cfg: siteConfig, overrides });
   if (!priced) {
     return respond(200, { success: false, error: 'Could not calculate a price for those dates. Please try again.' });
+  }
+  // The stay length and arrival rule come from the authoritative price engine.
+  // Ignore browser-supplied nights when enforcing rules or describing payment.
+  const nights = priced.nights;
+  let minimum;
+  try { minimum = getServerMinNights(checkIn, siteConfig); }
+  catch { return respond(503, { success: false, error: 'Could not verify stay requirements. Please contact us.' }); }
+  if (nights < minimum) {
+    return respond(400, { success: false, error: `Minimum stay is ${minimum} nights for these dates.` });
   }
   if (parseInt(guests) > priced.maxGuests) {
     return respond(200, { success: false, error: `This property accommodates a maximum of ${priced.maxGuests} guests.` });

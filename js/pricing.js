@@ -3,6 +3,14 @@
 import { CONFIG, LOS_DISCOUNTS, HOLIDAY_PRICES } from './config.js';
 import { getPriceOverride } from './availability.js';
 
+function parseDateOnly(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(value + 'T00:00:00');
+  if (isNaN(date)) return null;
+  const iso = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  return iso === value ? date : null;
+}
+
 export function getPeakSeason(date) {
   const m = date.getMonth() + 1;
   if (m === 12 || m === 1) return 'peak';
@@ -16,6 +24,7 @@ export function getDayType(date) {
 }
 
 export function getNightlyRate(date, extraGuests = 0) {
+  if (!CONFIG.PRICING_VALID) return null;
   // Check per-date override first (set from admin pricing calendar)
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
@@ -24,8 +33,12 @@ export function getNightlyRate(date, extraGuests = 0) {
   const override = getPriceOverride(iso);
   if (override !== null) return override + extraGuests * CONFIG.EXTRA_GUEST;
 
+  if (CONFIG.PRICING_MODE === 'simple') {
+    return getDayType(date) === 'weekend' ? CONFIG.WEEKEND_RATE : CONFIG.WEEKDAY_RATE;
+  }
+
   const key = m + '-' + d;
-  if (HOLIDAY_PRICES[key]) return HOLIDAY_PRICES[key] + extraGuests * CONFIG.EXTRA_GUEST;
+  if (HOLIDAY_PRICES[key] != null) return HOLIDAY_PRICES[key] + extraGuests * CONFIG.EXTRA_GUEST;
 
   let base = CONFIG.BASE_RATE;
 
@@ -43,13 +56,15 @@ export function getNightlyRate(date, extraGuests = 0) {
 }
 
 export function getMinNights(checkIn) {
-  const date = new Date(checkIn);
-  if (getPeakSeason(date) === 'peak') return CONFIG.MIN_NIGHTS.peak;
-  if (getDayType(date) === 'weekend') return CONFIG.MIN_NIGHTS.weekend;
-  return CONFIG.MIN_NIGHTS.weekday;
+  const date = parseDateOnly(checkIn);
+  if (!date || !CONFIG.PRICING_VALID) return null;
+  const type = CONFIG.PRICING_MODE !== 'simple' && getPeakSeason(date) === 'peak' ? 'peak' : getDayType(date);
+  const value = CONFIG.MIN_NIGHTS[type];
+  return Number.isInteger(value) && value >= 1 && value <= 365 ? value : null;
 }
 
 export function getLOSDiscount(nights) {
+  if (CONFIG.PRICING_MODE === 'simple') return 0;
   if (nights >= 7) return (LOS_DISCOUNTS.nights7 || 0) / 100;
   if (nights >= 5) return (LOS_DISCOUNTS.nights5 || 0) / 100;
   if (nights >= 3) return (LOS_DISCOUNTS.nights3 || 0) / 100;
@@ -57,13 +72,14 @@ export function getLOSDiscount(nights) {
 }
 
 export function calcPrice(checkIn, checkOut, guests) {
-  if (!checkIn || !checkOut) return null;
-  const start  = new Date(checkIn);
-  const end    = new Date(checkOut);
-  const nights = Math.round((end - start) / 86400000);
-  if (nights < 1) return null;
+  if (!checkIn || !checkOut || !CONFIG.PRICING_VALID) return null;
+  const start = parseDateOnly(checkIn), end = parseDateOnly(checkOut);
+  if (!start || !end) return null;
+  const nights = (Date.UTC(end.getFullYear(), end.getMonth(), end.getDate())
+    - Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) / 86400000;
+  if (!Number.isInteger(nights) || nights < 1) return null;
 
-  const extraGuests = Math.max(0, (parseInt(guests) || 1) - CONFIG.BASE_GUESTS);
+  const extraGuests = CONFIG.PRICING_MODE === 'simple' ? 0 : Math.max(0, (parseInt(guests) || 1) - CONFIG.BASE_GUESTS);
   let nightlyTotal = 0;
   const nightlyRates = [];
 

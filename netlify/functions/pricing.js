@@ -14,13 +14,36 @@ const DEFAULT_HOLIDAY_PRICES = {
   '12-25': 550, '12-26': 550, '01-01': 650, '12-31': 650, '04-18': 480, '04-20': 480,
 };
 const DEFAULT_LOS = { nights3: 5, nights5: 10, nights7: 15 };
+const DEFAULT_MIN_NIGHTS = { weekday: 2, weekend: 3, peak: 4 };
 
 function num(v, d) { const n = parseFloat(v); return Number.isFinite(n) ? n : d; }
+function simpleNumber(value) {
+  if ((typeof value !== 'number' && typeof value !== 'string')
+      || (typeof value === 'string' && !value.trim())) return NaN;
+  return Number(value);
+}
 
 function resolvePricing(cfg) {
   const p = (cfg && cfg.pricing) || {};
+  if (p.mode === 'simple') {
+    const weekdayRate = simpleNumber(p.weekdayRate), weekendRate = simpleNumber(p.weekendRate);
+    const cleaningFee = simpleNumber(p.cleaningFee), maxGuests = simpleNumber(p.maxGuests);
+    const weekdayMin = simpleNumber(p.minNights?.weekday), weekendMin = simpleNumber(p.minNights?.weekend);
+    if (!Number.isFinite(weekdayRate) || weekdayRate <= 0 || !Number.isFinite(weekendRate) || weekendRate <= 0
+      || !Number.isFinite(cleaningFee) || cleaningFee < 0 || !Number.isInteger(maxGuests) || maxGuests < 1
+      || !Number.isInteger(weekdayMin) || weekdayMin < 1 || weekdayMin > 365
+      || !Number.isInteger(weekendMin) || weekendMin < 1 || weekendMin > 365) return null;
+    return {
+      mode: 'simple', weekdayRate, weekendRate, baseRate: weekdayRate, cleaningFee, maxGuests,
+      baseGuests: maxGuests, extraGuest: 0, friSurcharge: 0, satSurcharge: 0, peakPct: 0, lowPct: 0,
+      holidayPrices: {}, losDiscounts: { nights3: 0, nights5: 0, nights7: 0 },
+      minNights: { weekday: weekdayMin, weekend: weekendMin },
+    };
+  }
+  if (p.mode != null && p.mode !== 'legacy') return null;
   const maxFromProp = cfg && cfg.property ? cfg.property.guests : undefined;
   return {
+    mode: 'legacy',
     baseRate:     num(p.baseRate, DEFAULTS.baseRate),
     baseGuests:   num(p.baseGuests, DEFAULTS.baseGuests),
     extraGuest:   num(p.extraGuest, DEFAULTS.extraGuest),
@@ -32,10 +55,15 @@ function resolvePricing(cfg) {
     lowPct:       num(p.lowPct, DEFAULTS.lowPct),
     holidayPrices: { ...DEFAULT_HOLIDAY_PRICES, ...(p.holidayPrices || {}) },
     losDiscounts:  { ...DEFAULT_LOS, ...(p.losDiscounts || {}) },
+    minNights: Object.fromEntries(Object.entries(DEFAULT_MIN_NIGHTS).map(([type, fallback]) => [type, Number(p.minNights?.[type] ?? fallback)])),
   };
 }
 
-function parseISO(iso) { return new Date(iso + 'T00:00:00Z'); }
+function parseISO(iso) {
+  if (typeof iso !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const date = new Date(iso + 'T00:00:00Z');
+  return !isNaN(date) && date.toISOString().slice(0, 10) === iso ? date : null;
+}
 function toISO(d)      { return d.toISOString().slice(0, 10); }
 
 function peakSeason(monthIndex0) {
@@ -51,6 +79,7 @@ function nightlyRate(dateUTC, extraGuests, P, overrides) {
   if (overrides && overrides[iso] != null) {
     return overrides[iso] + extraGuests * P.extraGuest;
   }
+  if (P.mode === 'simple') return [5, 6].includes(dateUTC.getUTCDay()) ? P.weekendRate : P.weekdayRate;
   // 2. Holiday price (MM-DD)
   const key = iso.slice(5);
   if (P.holidayPrices[key] != null) {
@@ -80,13 +109,14 @@ function calcServerPrice({ checkIn, checkOut, guests, cfg, overrides }) {
   if (!checkIn || !checkOut) return null;
   const start = parseISO(checkIn);
   const end   = parseISO(checkOut);
-  if (isNaN(start) || isNaN(end)) return null;
+  if (!start || !end) return null;
   const nights = Math.round((end - start) / 86400000);
   if (!Number.isFinite(nights) || nights < 1) return null;
 
   const P = resolvePricing(cfg);
+  if (!P) return null;
   const g = parseInt(guests) || 1;
-  const extraGuests = Math.max(0, g - P.baseGuests);
+  const extraGuests = P.mode === 'simple' ? 0 : Math.max(0, g - P.baseGuests);
 
   let nightlyTotal = 0;
   for (let i = 0; i < nights; i++) {
@@ -97,6 +127,7 @@ function calcServerPrice({ checkIn, checkOut, guests, cfg, overrides }) {
   const discountAmt = Math.round(nightlyTotal * losDiscountRate(nights, P.losDiscounts));
   const subtotal    = nightlyTotal - discountAmt;
   const total       = subtotal + P.cleaningFee;
+  if (!Number.isFinite(total)) return null;
 
   return {
     nights, nightlyTotal, discountAmt, subtotal,
@@ -104,4 +135,14 @@ function calcServerPrice({ checkIn, checkOut, guests, cfg, overrides }) {
   };
 }
 
-module.exports = { calcServerPrice, resolvePricing };
+function getServerMinNights(checkIn, cfg) {
+  const date = parseISO(checkIn), pricing = resolvePricing(cfg);
+  if (!date || !pricing) throw new Error('Invalid stay configuration');
+  const type = pricing.mode !== 'simple' && peakSeason(date.getUTCMonth()) === 'peak'
+    ? 'peak' : [5, 6].includes(date.getUTCDay()) ? 'weekend' : 'weekday';
+  const minimum = pricing.minNights[type];
+  if (!Number.isInteger(minimum) || minimum < 1 || minimum > 365) throw new Error('Invalid stay configuration');
+  return minimum;
+}
+
+module.exports = { calcServerPrice, resolvePricing, getServerMinNights };

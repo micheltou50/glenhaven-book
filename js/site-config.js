@@ -1,6 +1,6 @@
 /* ── site-config.js — remote config loader ── */
 
-import { CONFIG, LOS_DISCOUNTS, HOLIDAY_PRICES, setHolidayPrices } from './config.js';
+import { CONFIG, applyPricingConfig } from './config.js';
 import { setEl, shadeColor, hexToRgba } from './utils.js';
 
 let SITE_CONFIG = null;
@@ -77,20 +77,7 @@ export function applySiteConfig(cfg) {
   if (!cfg) return;
 
   // ── Pricing ──
-  if (cfg.pricing) {
-    if (cfg.pricing.baseRate     != null) CONFIG.BASE_RATE     = cfg.pricing.baseRate;
-    if (cfg.pricing.baseGuests   != null) CONFIG.BASE_GUESTS   = cfg.pricing.baseGuests;
-    if (cfg.pricing.extraGuest   != null) CONFIG.EXTRA_GUEST   = cfg.pricing.extraGuest;
-    if (cfg.pricing.cleaningFee  != null) CONFIG.CLEANING_FEE  = cfg.pricing.cleaningFee;
-    if (cfg.pricing.maxGuests    != null) CONFIG.MAX_GUESTS    = cfg.pricing.maxGuests;
-    if (cfg.pricing.friSurcharge != null) CONFIG.FRI_SURCHARGE = cfg.pricing.friSurcharge;
-    if (cfg.pricing.satSurcharge != null) CONFIG.SAT_SURCHARGE = cfg.pricing.satSurcharge;
-    if (cfg.pricing.peakPct      != null) CONFIG.PEAK_PCT      = cfg.pricing.peakPct;
-    if (cfg.pricing.lowPct       != null) CONFIG.LOW_PCT       = cfg.pricing.lowPct;
-    if (cfg.pricing.minNights)            Object.assign(CONFIG.MIN_NIGHTS, cfg.pricing.minNights);
-    if (cfg.pricing.holidayPrices)        setHolidayPrices({ ...HOLIDAY_PRICES, ...cfg.pricing.holidayPrices });
-    if (cfg.pricing.losDiscounts)         Object.assign(LOS_DISCOUNTS, cfg.pricing.losDiscounts);
-  }
+  applyPricingConfig(cfg);
 
   // ── Colors — inject CSS variables ──
   if (cfg.colors) {
@@ -154,8 +141,7 @@ export function applySiteConfig(cfg) {
     setEl('siteDescription',  cfg.property.description);
     setEl('siteBeds',         cfg.property.bedrooms  != null ? cfg.property.bedrooms  : null);
     setEl('siteBaths',        cfg.property.bathrooms != null ? cfg.property.bathrooms : null);
-    setEl('siteMaxGuests',    cfg.property.guests    != null ? cfg.property.guests    : null);
-    if (cfg.property.guests != null) CONFIG.MAX_GUESTS = cfg.property.guests;
+    setEl('siteMaxGuests',    CONFIG.PRICING_VALID ? CONFIG.MAX_GUESTS : null);
     // Meta description
     if (cfg.property.description) {
       const metaEl = document.getElementById('siteMetaDesc') || document.querySelector('meta[name="description"]');
@@ -194,20 +180,21 @@ export function applySiteConfig(cfg) {
   }
 
   // ── From price display ──
-  if (cfg.pricing && cfg.pricing.baseRate != null) {
+  {
+    const fromPrice = CONFIG.PRICING_VALID
+      ? (CONFIG.PRICING_MODE === 'simple' ? Math.min(CONFIG.WEEKDAY_RATE, CONFIG.WEEKEND_RATE) : CONFIG.BASE_RATE) : '—';
     const fp = document.getElementById('stickyFromPrice');
-    if (fp) fp.textContent = cfg.pricing.baseRate;
+    if (fp) fp.textContent = fromPrice;
     const mp = document.getElementById('mobFromPrice');
-    if (mp) mp.textContent = cfg.pricing.baseRate;
+    if (mp) mp.textContent = fromPrice;
   }
 
   // ── Guest fee note (booking.html) ──
   const note = document.getElementById('guestFeeNote');
   if (note) {
-    const max  = cfg.pricing && cfg.pricing.maxGuests  != null ? cfg.pricing.maxGuests  : CONFIG.MAX_GUESTS;
-    const fee  = cfg.pricing && cfg.pricing.extraGuest != null ? cfg.pricing.extraGuest : CONFIG.EXTRA_GUEST;
-    const base = cfg.pricing && cfg.pricing.baseGuests != null ? cfg.pricing.baseGuests : CONFIG.BASE_GUESTS;
-    note.textContent = "Maximum " + max + " guests (infants don't count). $" + fee + "/night per guest beyond " + base + ".";
+    note.textContent = !CONFIG.PRICING_VALID ? 'Pricing is temporarily unavailable. Please contact us.'
+      : CONFIG.PRICING_MODE === 'simple' ? 'Up to ' + CONFIG.MAX_GUESTS + ' guests included in the nightly rate.'
+      : "Maximum " + CONFIG.MAX_GUESTS + " guests (infants don't count). $" + CONFIG.EXTRA_GUEST + "/night per guest beyond " + CONFIG.BASE_GUESTS + ".";
   }
 
   // ── Booking page header ──
@@ -215,7 +202,7 @@ export function applySiteConfig(cfg) {
     const bkBed = document.getElementById('bkBedrooms');
     const bkMx  = document.getElementById('bkMaxGuests');
     if (bkBed && cfg.property.bedrooms != null) bkBed.textContent = cfg.property.bedrooms;
-    if (bkMx  && cfg.property.guests   != null) bkMx.textContent  = cfg.property.guests;
+    if (bkMx) bkMx.textContent = CONFIG.MAX_GUESTS;
   }
 
   // ── Browser tab title ──
