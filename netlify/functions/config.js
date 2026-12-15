@@ -17,6 +17,14 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'Content-Type, x-admin-password',
 };
 
+// Netlify previews share the live database variables. Use the routed Host to
+// prevent accidental edits there; the existing admin password remains required.
+function isPricingPreview(event) {
+  const value = Object.entries(event.headers || {}).find(([name]) => name.toLowerCase() === 'host')?.[1];
+  const host = typeof value === 'string' ? value.trim().toLowerCase().replace(/:\d+$/, '') : '';
+  return host.endsWith('--glenhaven-book.netlify.app');
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers: corsHeaders, body: '' };
 
@@ -62,6 +70,10 @@ exports.handler = async (event) => {
 
     if (config._ping) {
       return { statusCode: 200, headers: corsHeaders, body: JSON.stringify({ success: true, ping: true }) };
+    }
+
+    if (isPricingPreview(event)) {
+      return { statusCode: 403, headers: corsHeaders, body: JSON.stringify({ error: 'Preview settings are read-only. Save changes on the live website.' }) };
     }
 
     try {

@@ -55,14 +55,14 @@ function makeDOM() {
   return { element, getElementById: element, querySelectorAll: () => [], addEventListener() {} };
 }
 
-function loadAdmin(cfg = publishedConfig()) {
+function loadAdmin(cfg = publishedConfig(), hostname = 'glenhaven.example') {
   const document = makeDOM();
   const requests = [], appliedConfigs = [];
   let activeConfig = null;
   const storage = { getItem: () => null, setItem() {}, removeItem() {} };
   const context = vm.createContext({
     document, Date, URL, URLSearchParams,
-    location: { origin: 'https://glenhaven.example', search: '' },
+    location: { origin: 'https://' + hostname, hostname, search: '' },
     localStorage: storage, sessionStorage: storage,
     console: { log() {}, warn() {}, error() {} },
     setTimeout: () => 0, clearTimeout() {}, navigator: {},
@@ -403,4 +403,18 @@ test('admin and booking named imports resolve against the isolated release modul
   check(path.join(root, 'js/pages/admin.js'));
   check(path.join(root, 'js/pages/booking.js'));
   assert.ok(!declaredExports(path.join(root, 'js/availability.js')).has('isAvailabilityReady'));
+});
+
+test('deployment previews show read-only pricing and never submit settings or date overrides', async () => {
+  const app = loadAdmin(publishedConfig(), 'DEPLOY-PREVIEW-3--GLENHAVEN-BOOK.NETLIFY.APP');
+  app.context.populateForm(app.context.__config);
+  selectSimple(app);
+  fillSimple(app, { pWeekdayRate: 610, pWeekendRate: 730 });
+  app.context.updatePricingControls();
+  assert.match(app.document.element('pPricingStatus').textContent, /Preview only/);
+  await app.context.publishChanges();
+  await app.context.pcSaveOverride();
+  await app.context.pcClearOverride();
+  assert.equal(app.requests.length, 0);
+  assert.match(app.document.element('statusText').textContent, /Preview only/);
 });

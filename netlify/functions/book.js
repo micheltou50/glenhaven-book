@@ -13,8 +13,19 @@ const sbHeaders = {
   'Authorization': `Bearer ${SUPABASE_SERVICE_KEY}`,
 };
 
+// Preview deployments inherit live provider variables. Do not open a payable
+// session from a preview hostname while reviewing the pricing changes.
+function isPricingPreview(event) {
+  const value = Object.entries(event.headers || {}).find(([name]) => name.toLowerCase() === 'host')?.[1];
+  const host = typeof value === 'string' ? value.trim().toLowerCase().replace(/:\d+$/, '') : '';
+  return host.endsWith('--glenhaven-book.netlify.app');
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod !== 'POST') return { statusCode: 405, body: 'Method Not Allowed' };
+  if (isPricingPreview(event)) {
+    return respond(403, { success: false, error: 'Preview bookings are disabled. Use the live website to book.' });
+  }
 
   let payload;
   try { payload = JSON.parse(event.body); }

@@ -9,6 +9,7 @@ import { getNightlyRate } from '../pricing.js';
 'use strict';
 
 const ADMIN_PWD_KEY = 'gh_admin_pwd';
+const IS_DEPLOY_PREVIEW = /--glenhaven-book\.netlify\.app$/i.test(window.location.hostname || '');
 let adminPassword   = sessionStorage.getItem(ADMIN_PWD_KEY) || '';
 
 // ── CONFIG STATE ─────────────────────────────────────────────
@@ -177,7 +178,7 @@ function markDirty() {
   if (!isDirty) {
     isDirty = true;
     document.getElementById('discardBtn').style.display = 'inline-flex';
-    setStatus('unsaved', 'Unsaved changes — click Publish to go live');
+    setStatus('unsaved', IS_DEPLOY_PREVIEW ? 'Preview only — changes are not saved' : 'Unsaved changes — click Publish to go live');
   }
 }
 
@@ -212,6 +213,16 @@ async function init() {
   document.getElementById('blkFrom').min = todayISO();
   document.getElementById('blkTo').min   = todayISO();
   await fetchServerConfig();
+  if (IS_DEPLOY_PREVIEW) {
+    showConfigBanner('info', 'Preview only: try the pricing controls here. Save prices on the live website after release.');
+    const publish = document.getElementById('publishBtn');
+    publish.disabled = true;
+    publish.textContent = 'Preview only';
+    document.querySelectorAll('[onclick="pcSaveOverride()"], [onclick="pcClearOverride()"]').forEach(button => {
+      button.disabled = true;
+      button.title = 'Date prices can be saved on the live website after release.';
+    });
+  }
   await loadAvailability();
   await loadAdminBookings();
   renderStats();
@@ -363,7 +374,9 @@ function updatePricingControls() {
     changes.push('Your date-specific overrides stay in effect. The previous rules remain saved so you can switch back.');
     warning.textContent = changes.join(' ');
   }
-  document.getElementById('pPricingStatus').textContent = simple
+  document.getElementById('pPricingStatus').textContent = IS_DEPLOY_PREVIEW
+    ? 'Preview only. Try your nightly prices below; save changes on the live website after release.'
+    : simple
     ? (switching ? 'Simple pricing is a draft. Review the changes below, then choose Publish Changes to apply it.' : 'Simple pricing is selected. Rate changes take effect after Publish Changes.')
     : 'Your existing pricing rules are selected. The simple rates below are a draft until you select simple pricing and publish.';
   const weekday = nVal('pWeekdayRate'), weekend = nVal('pWeekendRate'), cleaning = nVal('pSimpleCleaningFee');
@@ -1170,6 +1183,7 @@ window.discardChanges = function () {
 };
 
 window.publishChanges = async function () {
+  if (IS_DEPLOY_PREVIEW) { setStatus('unsaved', 'Preview only — changes are not saved'); return; }
   const btn = document.getElementById('publishBtn');
   btn.textContent = 'Publishing…'; btn.disabled = true;
   setStatus('saving', 'Saving…');
@@ -2153,6 +2167,7 @@ window.pcClearSelection = function () {
 };
 
 window.pcSaveOverride = async function () {
+  if (IS_DEPLOY_PREVIEW) { alert('Preview only: save date prices on the live website after release.'); return; }
   if (!pcSelectedDate) return;
   const input = document.getElementById('pcOverrideInput');
   const price = parseFloat(input.value);
@@ -2174,6 +2189,7 @@ window.pcSaveOverride = async function () {
 };
 
 window.pcClearOverride = async function () {
+  if (IS_DEPLOY_PREVIEW) { alert('Preview only: save date prices on the live website after release.'); return; }
   if (!pcSelectedDate) return;
 
   try {

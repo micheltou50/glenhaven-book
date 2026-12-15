@@ -18,8 +18,30 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'Content-Type, x-admin-password',
 };
 
+// This Host-based guard prevents accidental preview edits to the shared live
+// data. Existing admin authentication still applies.
+function isPricingPreview(event) {
+  const value = Object.entries(event.headers || {}).find(([name]) => name.toLowerCase() === 'host')?.[1];
+  const host = typeof value === 'string' ? value.trim().toLowerCase().replace(/:\d+$/, '') : '';
+  return host.endsWith('--glenhaven-book.netlify.app');
+}
+
+function previewReadOnly() {
+  return { statusCode: 403, headers: corsHeaders, body: JSON.stringify({ error: 'Preview settings are read-only. Save changes on the live website.' }) };
+}
+
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 200, headers: corsHeaders, body: '' };
+
+  // Clears normally arrive as POST entries with price:null. Block an explicit
+  // DELETE on a preview as well; production retains its existing 405 response.
+  if (event.httpMethod === 'DELETE' && isPricingPreview(event)) {
+    const pwd = (event.headers['x-admin-password'] || '').trim();
+    if (!pwd || pwd !== ADMIN_PASSWORD) {
+      return { statusCode: 401, headers: corsHeaders, body: JSON.stringify({ error: 'Unauthorized' }) };
+    }
+    return previewReadOnly();
+  }
 
   // ── GET — fetch all overrides ──────────────────────────────
   if (event.httpMethod === 'GET') {
@@ -39,6 +61,8 @@ exports.handler = async (event) => {
     if (!pwd || pwd !== ADMIN_PASSWORD) {
       return { statusCode: 401, headers: corsHeaders, body: JSON.stringify({ error: 'Unauthorized' }) };
     }
+
+    if (isPricingPreview(event)) return previewReadOnly();
 
     let body;
     try { body = JSON.parse(event.body); }
